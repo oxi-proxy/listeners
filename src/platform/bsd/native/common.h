@@ -20,6 +20,7 @@
 #if defined(__FreeBSD__)
 #include <netinet/in_pcb.h>
 #include <netinet/tcp_var.h>
+#include <netinet/ip_var.h>
 #include <netinet/udp_var.h>
 #include <sys/user.h>
 #endif
