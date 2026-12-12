@@ -33,9 +33,11 @@ fn shared_tcp_socket_reports_each_owner() {
         .spawn()
         .unwrap();
     let shared = owners();
+    let by_port = get_process_by_port(source.port(), Protocol::TCP);
     peer.shutdown(Shutdown::Write).unwrap();
     assert!(child.wait().unwrap().success());
     assert_eq!(shared, HashSet::from([std::process::id(), child.id()]));
+    assert!(shared.contains(&by_port.unwrap().pid));
     assert_eq!(owners(), HashSet::from([std::process::id()]));
 }
 
@@ -43,20 +45,25 @@ fn shared_tcp_socket_reports_each_owner() {
 #[test]
 #[serial]
 fn test_consistency() {
-    // starts test server
-    let _test = TestServer::new().unwrap();
-
-    // retrieve all listeners and check that the set is not empty
-    let mut listeners = listeners::get_all().unwrap();
-    assert!(!listeners.is_empty());
-
-    // only keep listeners running on a port != 0
-    listeners.retain(|l| l.socket.port() != 0);
-    assert!(!listeners.is_empty());
-
-    for l in &listeners {
-        let process_by_port = listeners::get_process_by_port(l.socket.port(), l.protocol).unwrap();
-        assert_eq!(process_by_port, l.process);
+    // Keep the queried sockets alive across both scans. Other processes can
+    // close or reuse their ports between get_all and get_process_by_port.
+    let tcp = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let udp = UdpSocket::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let all = listeners::get_all().unwrap();
+    for (socket, protocol) in [
+        (tcp.local_addr().unwrap(), Protocol::TCP),
+        (udp.local_addr().unwrap(), Protocol::UDP),
+    ] {
+        assert!(all.iter().any(|row| {
+            row.socket == socket
+                && row.protocol == protocol
+                && row.process.pid == std::process::id()
+        }));
+        // A port lookup returns one owner even when the port is shared.
+        let owner = get_process_by_port(socket.port(), protocol).unwrap();
+        assert!(all.iter().any(|row| {
+            row.socket.port() == socket.port() && row.protocol == protocol && row.process == owner
+        }));
     }
 }
 
