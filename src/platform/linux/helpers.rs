@@ -2,6 +2,7 @@ use std::collections::HashMap;
 use std::fs::File;
 use std::os::fd::{AsFd, BorrowedFd, RawFd};
 use std::path::Path;
+use std::rc::Rc;
 use std::str::FromStr;
 
 use rustix::fs::{Mode, OFlags};
@@ -10,9 +11,9 @@ use crate::platform::linux::proc_fd::ProcFd;
 use crate::platform::linux::proc_info::ProcInfo;
 use crate::platform::linux::statics::O_PATH_MAYBE;
 
-pub(super) fn build_inode_proc_map() -> crate::Result<HashMap<u64, ProcInfo>> {
+pub(super) fn build_inode_proc_map() -> crate::Result<HashMap<u64, Vec<Rc<ProcInfo>>>> {
     let proc_fds = ProcFd::get_all()?;
-    let mut map: HashMap<u64, ProcInfo> = HashMap::new();
+    let mut map = HashMap::new();
 
     for proc_fd in proc_fds {
         let dirfd = proc_fd.as_fd();
@@ -40,6 +41,10 @@ pub(super) fn build_inode_proc_map() -> crate::Result<HashMap<u64, ProcInfo>> {
             }
         }
 
+        if socket_inodes.is_empty() {
+            continue;
+        }
+
         let Ok(stat) = rustix::fs::openat(
             proc_fd.as_fd(),
             "stat",
@@ -50,8 +55,12 @@ pub(super) fn build_inode_proc_map() -> crate::Result<HashMap<u64, ProcInfo>> {
         };
 
         if let Ok(proc_info) = ProcInfo::from_file(File::from(stat)) {
+            // Inherited descriptors can give one socket multiple process owners.
+            let proc_info = Rc::new(proc_info);
             for inode in socket_inodes {
-                map.insert(inode, proc_info.clone());
+                map.entry(inode)
+                    .or_insert_with(Vec::new)
+                    .push(Rc::clone(&proc_info));
             }
         }
     }

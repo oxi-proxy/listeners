@@ -6,6 +6,39 @@ use std::collections::HashSet;
 use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr, TcpListener, UdpSocket};
 use std::str::FromStr;
 
+#[cfg(target_os = "linux")]
+#[test]
+#[serial]
+fn shared_tcp_socket_reports_each_owner() {
+    use std::net::{Shutdown, TcpStream};
+    use std::os::fd::OwnedFd;
+    use std::process::{Command, Stdio};
+
+    let server = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let client = TcpStream::connect(server.local_addr().unwrap()).unwrap();
+    let (peer, source) = server.accept().unwrap();
+    let owners = || {
+        listeners::get_all()
+            .unwrap()
+            .into_iter()
+            .filter(|row| row.protocol == Protocol::TCP && row.socket == source)
+            .map(|row| row.process.pid)
+            .collect::<HashSet<_>>()
+    };
+
+    // The child holds another reference to the same socket until it sees EOF.
+    let mut child = Command::new("cat")
+        .stdin(OwnedFd::from(client.try_clone().unwrap()))
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let shared = owners();
+    peer.shutdown(Shutdown::Write).unwrap();
+    assert!(child.wait().unwrap().success());
+    assert_eq!(shared, HashSet::from([std::process::id(), child.id()]));
+    assert_eq!(owners(), HashSet::from([std::process::id()]));
+}
+
 #[cfg(not(any(target_os = "freebsd", target_os = "openbsd", target_os = "netbsd")))]
 #[test]
 #[serial]

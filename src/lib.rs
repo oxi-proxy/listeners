@@ -145,6 +145,8 @@ impl SocketState {
 
 /// Returns all the [Listener]s.
 ///
+/// On Linux a shared socket has one entry per visible process that owns it.
+///
 /// # Errors
 ///
 /// This function returns an error if it fails to retrieve listeners for the current platform.
